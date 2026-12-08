@@ -2,7 +2,7 @@
   <img src="assets/envguard-pixel.svg" alt="envguard" width="112" height="112" />
 </p>
 
-# envguard Ã¢â‚¬â€ Zero-Leak `.env` Drift Guard, `.env.example` Syncer & Local Profile Switcher
+# envguard — Zero-Leak `.env` Drift Guard, `.env.example` Syncer & Local Profile Switcher
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -34,10 +34,10 @@ When humans and AI coding agents work on web, mobile, and backend apps:
   - Statically scans `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` source files (skipping `node_modules`, `dist`, `.next`, `.git`, `build`, `coverage`) for `process.env.KEY`, `process.env['KEY']`, `import.meta.env.KEY`, `os.environ.get('KEY')`, and `os.getenv('KEY')`.
   - Compares code keys against `.env.example` and the active local env file (`.env.local` for Next.js repos when present, else `.env`).
   - Flags 4 concrete **Drift Issues**:
-    1. `undocumented` Ã¢â‚¬â€ key referenced in code but missing from `.env.example` (ignoring standard runtime keys like `NODE_ENV`, `CI`, `PATH`, `PWD`, `HOME`, `VERCEL`, `PORT`, `DEBUG`, `TZ`).
-    2. `missing-local` Ã¢â‚¬â€ key in `.env.example` missing or empty in `.env`/`.env.local`.
-    3. `placeholder` Ã¢â‚¬â€ value in `.env`/`.env.local` still matches placeholder patterns (`your-`, `placeholder`, `changeme`, `xxx`, `replace-me`, `todo`, `<...>`).
-    4. `client-secret-leak` Ã¢â‚¬â€ `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, or `VITE_` key containing `SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `PASSWORD`, `DATABASE_URL`, or `ADMIN_KEY`.
+    1. `undocumented` — key referenced in code but missing from `.env.example` (ignoring standard runtime keys like `NODE_ENV`, `CI`, `PATH`, `PWD`, `HOME`, `VERCEL`, `PORT`, `DEBUG`, `TZ`).
+    2. `missing-local` — key in `.env.example` missing or empty in `.env`/`.env.local`.
+    3. `placeholder` — value in `.env`/`.env.local` still matches placeholder patterns (`your-`, `placeholder`, `changeme`, `xxx`, `replace-me`, `todo`, `<...>`).
+    4. `client-secret-leak` — `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, or `VITE_` key containing `SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `PASSWORD`, `DATABASE_URL`, or `ADMIN_KEY`.
 - **Non-Destructive `.env.example` Sync (`sync_env_example`)**:
   - Appends missing code-referenced keys with `your-<lowercase-key>` placeholders without modifying existing comments or keys; supports `--dry-run` / `dryRun: true`.
 - **Gitignore-Guarded Profile Switching (`switch_profile`)**:
