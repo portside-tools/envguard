@@ -1,11 +1,11 @@
-# envguard — Zero-Leak `.env` Drift Guard, `.env.example` Syncer & Local Profile Switcher
+# envguard â€” Zero-Leak `.env` Drift Guard, `.env.example` Syncer & Local Profile Switcher
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![MCP SDK](https://img.shields.io/badge/MCP-SDK_1.32-111111?style=flat&logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
 [![Zod](https://img.shields.io/badge/Zod-4.6-3E67B1?style=flat&logo=zod&logoColor=white)](https://zod.dev/)
 [![Vitest](https://img.shields.io/badge/Vitest-5.1-6E9F18?style=flat&logo=vitest&logoColor=white)](https://vitest.dev/)
-[![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat&logo=githubactions&logoColor=white)](https://github.com/BinongoIsrael/envguard/actions)
+[![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat&logo=githubactions&logoColor=white)](https://github.com/portside-tools/envguard/actions)
 [![Agent-Agnostic](https://img.shields.io/badge/Agents-Antigravity_%7C_Claude_%7C_Cursor-6C47FF?style=flat)](https://modelcontextprotocol.io/)
 
 An agent-agnostic **CLI, MCP server, and Skill bundle** that audits `.env` drift without ever exposing secret values, keeps `.env.example` synced with code references, and safely switches local `.env.<profile>` files.
@@ -30,10 +30,10 @@ When humans and AI coding agents work on web, mobile, and backend apps:
   - Statically scans `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` source files (skipping `node_modules`, `dist`, `.next`, `.git`, `build`, `coverage`) for `process.env.KEY`, `process.env['KEY']`, `import.meta.env.KEY`, `os.environ.get('KEY')`, and `os.getenv('KEY')`.
   - Compares code keys against `.env.example` and the active local env file (`.env.local` for Next.js repos when present, else `.env`).
   - Flags 4 concrete **Drift Issues**:
-    1. `undocumented` — key referenced in code but missing from `.env.example` (ignoring standard runtime keys like `NODE_ENV`, `CI`, `PATH`, `PWD`, `HOME`, `VERCEL`, `PORT`, `DEBUG`, `TZ`).
-    2. `missing-local` — key in `.env.example` missing or empty in `.env`/`.env.local`.
-    3. `placeholder` — value in `.env`/`.env.local` still matches placeholder patterns (`your-`, `placeholder`, `changeme`, `xxx`, `replace-me`, `todo`, `<...>`).
-    4. `client-secret-leak` — `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, or `VITE_` key containing `SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `PASSWORD`, `DATABASE_URL`, or `ADMIN_KEY`.
+    1. `undocumented` â€” key referenced in code but missing from `.env.example` (ignoring standard runtime keys like `NODE_ENV`, `CI`, `PATH`, `PWD`, `HOME`, `VERCEL`, `PORT`, `DEBUG`, `TZ`).
+    2. `missing-local` â€” key in `.env.example` missing or empty in `.env`/`.env.local`.
+    3. `placeholder` â€” value in `.env`/`.env.local` still matches placeholder patterns (`your-`, `placeholder`, `changeme`, `xxx`, `replace-me`, `todo`, `<...>`).
+    4. `client-secret-leak` â€” `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, or `VITE_` key containing `SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `PASSWORD`, `DATABASE_URL`, or `ADMIN_KEY`.
 - **Non-Destructive `.env.example` Sync (`sync_env_example`)**:
   - Appends missing code-referenced keys with `your-<lowercase-key>` placeholders without modifying existing comments or keys; supports `--dry-run` / `dryRun: true`.
 - **Gitignore-Guarded Profile Switching (`switch_profile`)**:
