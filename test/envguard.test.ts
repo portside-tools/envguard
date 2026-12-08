@@ -2,8 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkEnv, formatAuditMarkdown } from '../src/audit.js';
-import { parseCheckArgs, parseSwitchArgs, parseSyncArgs } from '../src/cli.js';
+import { checkEnv, diffEnvFiles, formatAuditMarkdown, formatEnvDiffMarkdown } from '../src/audit.js';
+import { parseCheckArgs, parseDiffArgs, parseSwitchArgs, parseSyncArgs } from '../src/cli.js';
 import { isClientSecretLeakKey, isPlaceholderValue, parseEnvContent } from '../src/parser.js';
 import {
   formatSwitchMarkdown,
@@ -198,6 +198,8 @@ describe('checkEnv - Zero-Leak Env Audit', () => {
   it('prefers .env.local for Next.js projects when present', () => {
     const repo = createTempRepo();
     writeFileSync(path.join(repo, 'next.config.mjs'), 'export default {};\n', 'utf8');
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(path.join(repo, 'src', 'app.ts'), 'export const k = process.env.APP_KEY;\n', 'utf8');
     writeFileSync(path.join(repo, '.env.example'), 'APP_KEY=your-app-key\n', 'utf8');
     writeFileSync(path.join(repo, '.env'), 'APP_KEY=placeholder\n', 'utf8');
     writeFileSync(path.join(repo, '.env.local'), 'APP_KEY=real_local_value_123\n', 'utf8');
@@ -206,6 +208,31 @@ describe('checkEnv - Zero-Leak Env Audit', () => {
     expect(report.localFile).toBe('.env.local');
     expect(report.issues).toHaveLength(0);
     expect(report.ok).toBe(true);
+  });
+
+  it('flags unused keys in .env.example when source files are scanned', () => {
+    const repo = createTempRepo();
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(path.join(repo, 'src', 'index.ts'), 'export const a = process.env.ACTIVE_KEY;\n', 'utf8');
+    writeFileSync(
+      path.join(repo, '.env.example'),
+      'ACTIVE_KEY=your-active-key\nSTALE_LEGACY_KEY=your-legacy-key\n',
+      'utf8',
+    );
+
+    const report = checkEnv({ rootDir: repo });
+    expect(report.ok).toBe(true); // warning only in non-strict mode
+    expect(report.summary.byCategory.unused).toBe(1);
+    const unusedIssues = report.issues.filter((i) => i.category === 'unused');
+    expect(unusedIssues).toHaveLength(1);
+    expect(unusedIssues[0]).toMatchObject({
+      category: 'unused',
+      severity: 'warning',
+      key: 'STALE_LEGACY_KEY',
+      file: '.env.example',
+      line: 2,
+    });
+    expect(checkEnv({ rootDir: repo, strict: true }).ok).toBe(false);
   });
 });
 
@@ -330,6 +357,59 @@ describe('CLI arg parsers', () => {
       force: false,
       json: false,
     });
+    expect(parseDiffArgs(['.env.dev', '.env.staging', '--dir', './app', '--json'])).toEqual({
+      fileA: '.env.dev',
+      fileB: '.env.staging',
+      rootDir: './app',
+      json: true,
+    });
+  });
+});
+
+describe('diffEnvFiles - Zero-Leak Key Diff', () => {
+  it('returns onlyInA, onlyInB, and inBoth without ever leaking values', () => {
+    const repo = createTempRepo();
+    const secretDev = 'sk_dev_SUPER_SECRET_11111';
+    const secretStaging = 'sk_staging_TOP_SECRET_99999';
+
+    writeFileSync(
+      path.join(repo, '.env.dev'),
+      `SHARED_KEY=${secretDev}\nDEV_ONLY=dev_secret_value\n`,
+      'utf8',
+    );
+    writeFileSync(
+      path.join(repo, '.env.staging'),
+      `SHARED_KEY=${secretStaging}\nSTAGING_ONLY=staging_secret_value\n`,
+      'utf8',
+    );
+
+    const diff = diffEnvFiles(repo, '.env.dev', '.env.staging');
+    expect(diff).toEqual({
+      fileA: '.env.dev',
+      fileB: '.env.staging',
+      onlyInA: ['DEV_ONLY'],
+      onlyInB: ['STAGING_ONLY'],
+      inBoth: ['SHARED_KEY'],
+    });
+
+    const serialized = JSON.stringify(diff);
+    const md = formatEnvDiffMarkdown(diff);
+    expect(serialized).not.toContain(secretDev);
+    expect(serialized).not.toContain(secretStaging);
+    expect(serialized).not.toContain('dev_secret_value');
+    expect(serialized).not.toContain('staging_secret_value');
+    expect(md).not.toContain(secretDev);
+    expect(md).not.toContain(secretStaging);
+    expect(md).toContain('DEV_ONLY');
+    expect(md).toContain('STAGING_ONLY');
+  });
+
+  it('rejects paths that escape rootDir', () => {
+    const repo = createTempRepo();
+    writeFileSync(path.join(repo, '.env.dev'), 'A=1\n', 'utf8');
+
+    expect(() => diffEnvFiles(repo, '../outside.env', '.env.dev')).toThrow(/escapes repository root/);
+    expect(() => diffEnvFiles(repo, '.env.dev', '../outside.env')).toThrow(/escapes repository root/);
   });
 });
 

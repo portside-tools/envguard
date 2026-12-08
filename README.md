@@ -33,11 +33,14 @@ When humans and AI coding agents work on web, mobile, and backend apps:
 - **Zero-Leak Env Audit (`check_env`)**:
   - Statically scans `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, and `.py` source files (skipping `node_modules`, `dist`, `.next`, `.git`, `build`, `coverage`) for `process.env.KEY`, `process.env['KEY']`, `import.meta.env.KEY`, `os.environ.get('KEY')`, and `os.getenv('KEY')`.
   - Compares code keys against `.env.example` and the active local env file (`.env.local` for Next.js repos when present, else `.env`).
-  - Flags 4 concrete **Drift Issues**:
+  - Flags 5 concrete **Drift Issues**:
     1. `undocumented` — key referenced in code but missing from `.env.example` (ignoring standard runtime keys like `NODE_ENV`, `CI`, `PATH`, `PWD`, `HOME`, `VERCEL`, `PORT`, `DEBUG`, `TZ`).
     2. `missing-local` — key in `.env.example` missing or empty in `.env`/`.env.local`.
     3. `placeholder` — value in `.env`/`.env.local` still matches placeholder patterns (`your-`, `placeholder`, `changeme`, `xxx`, `replace-me`, `todo`, `<...>`).
     4. `client-secret-leak` — `NEXT_PUBLIC_`, `EXPO_PUBLIC_`, or `VITE_` key containing `SECRET`, `SERVICE_ROLE`, `PRIVATE_KEY`, `PASSWORD`, `DATABASE_URL`, or `ADMIN_KEY`.
+    5. `unused` — key declared in `.env.example` that is never referenced in scanned source files (warning).
+- **Zero-Leak Key Diff (`diff_env`)**:
+  - Compares key names between any two repository-contained env files (`onlyInA`, `onlyInB`, `inBoth`) without ever exposing secret values.
 - **Non-Destructive `.env.example` Sync (`sync_env_example`)**:
   - Appends missing code-referenced keys with `your-<lowercase-key>` placeholders without modifying existing comments or keys; supports `--dry-run` / `dryRun: true`.
 - **Gitignore-Guarded Profile Switching (`switch_profile`)**:
@@ -53,7 +56,9 @@ When humans and AI coding agents work on web, mobile, and backend apps:
 |---|---|---|
 | `check_env` | After adding env vars or debugging missing config (`strict` optional) | Zero-leak **Env Audit** report (counts, categorized **Drift Issues**, file/line locations, Markdown) |
 | `sync_env_example` | When `check_env` flags `undocumented` keys (`dryRun` optional) | Keys appended to `.env.example` with safe placeholders |
+| `list_profiles` | To inspect available `.env.<profile>` files and `.gitignore` protection | Available profiles, active profile, target env file, and gitignore status |
 | `switch_profile` | To list or activate local `.env.<profile>` files (`profile`, `force` optional) | Available profiles or atomic switch confirmation with key count (values redacted) |
+| `diff_env` | To compare key names between two env files (`fileA`, `fileB`) | Strictly key-only diff (`onlyInA`, `onlyInB`, `inBoth`) — never values |
 
 ---
 
@@ -68,6 +73,9 @@ envguard sync [--dir <path>] [--dry-run] [--json]
 
 # List or switch local .env.<profile> files
 envguard switch [<profile>] [--dir <path>] [--list] [--force] [--json]
+
+# Zero-leak key-only diff between two env files
+envguard diff <fileA> <fileB> [--dir <path>] [--json]
 
 # Start the MCP server over stdio
 envguard mcp

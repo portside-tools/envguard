@@ -18,6 +18,13 @@ export interface ParsedSwitchArgs {
   json: boolean;
 }
 
+export interface ParsedDiffArgs {
+  fileA: string;
+  fileB: string;
+  rootDir?: string;
+  json: boolean;
+}
+
 function takeValue(args: string[], index: number, flag: string): string {
   const val = args[index + 1];
   if (!val || val.startsWith('--')) {
@@ -100,4 +107,38 @@ export function parseSwitchArgs(args: string[]): ParsedSwitchArgs {
   }
 
   return parsed;
+}
+
+export function parseDiffArgs(args: string[]): ParsedDiffArgs {
+  let rootDir: string | undefined;
+  let json = false;
+  const positional: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir' || arg === '--root') {
+      rootDir = takeValue(args, i, arg);
+      i++;
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown flag for diff: ${arg}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (positional.length < 2) {
+    throw new Error('Usage: envguard diff <fileA> <fileB> [--dir <path>] [--json]');
+  }
+  if (positional.length > 2) {
+    throw new Error(`Unexpected extra argument for diff: ${positional[2]}`);
+  }
+
+  return {
+    fileA: positional[0],
+    fileB: positional[1],
+    ...(rootDir !== undefined ? { rootDir } : {}),
+    json,
+  };
 }

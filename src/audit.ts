@@ -12,6 +12,7 @@ import type {
   CodeEnvReference,
   EnvAuditIssue,
   EnvAuditReport,
+  EnvDiffResult,
   EnvIssueCategory,
 } from './types.js';
 
@@ -201,6 +202,7 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
 
   const { scannedFiles, references } = scanCodeEnvReferences(rootDir);
 
+  const allCodeKeys = new Set<string>(references.map((ref) => ref.key));
   const firstCodeRef = new Map<string, CodeEnvReference>();
   for (const ref of references) {
     if (!STANDARD_RUNTIME_KEYS.has(ref.key) && !firstCodeRef.has(ref.key)) {
@@ -307,11 +309,28 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
     }
   }
 
+  // 5. unused: declared in .env.example but never referenced in scanned source files
+  if (hasExample && scannedFiles > 0) {
+    for (const [key, entry] of exampleEntries) {
+      if (!allCodeKeys.has(key)) {
+        issues.push({
+          category: 'unused',
+          severity: 'warning',
+          key,
+          file: '.env.example',
+          line: entry.line,
+          message: `Key "${key}" is declared in .env.example:${entry.line} but never referenced in scanned source files.`,
+        });
+      }
+    }
+  }
+
   const byCategory: Record<EnvIssueCategory, number> = {
     undocumented: 0,
     'missing-local': 0,
     placeholder: 0,
     'client-secret-leak': 0,
+    unused: 0,
   };
 
   let errors = 0;
@@ -386,6 +405,110 @@ export function formatAuditMarkdown(report: EnvAuditReport): string {
     lines.push(
       `| ${issue.severity.toUpperCase()} | \`${issue.category}\` | \`${issue.key}\` | ${loc} | ${issue.message} |`,
     );
+  }
+
+  return lines.join('\n');
+}
+
+function resolveContainedEnvFile(absRoot: string, realRoot: string, filePath: string): {
+  absPath: string;
+  relPath: string;
+} {
+  const absPath = path.resolve(absRoot, filePath);
+  const relFromRoot = path.relative(absRoot, absPath);
+  if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
+    throw new Error(`Env file path escapes repository root: ${filePath}`);
+  }
+  if (!existsSync(absPath)) {
+    throw new Error(`Env file not found: ${filePath}`);
+  }
+  const realTarget = realpathSync(absPath);
+  const realRel = path.relative(realRoot, realTarget);
+  if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+    throw new Error(`Env file path escapes repository root: ${filePath}`);
+  }
+  return {
+    absPath,
+    relPath: toPosixPath(relFromRoot),
+  };
+}
+
+/**
+ * Perform a zero-leak key-only diff between two env files inside `rootDir`.
+ * Strictly compares key names — NEVER reads or returns values.
+ */
+export function diffEnvFiles(rootDir: string, fileA: string, fileB: string): EnvDiffResult {
+  const absRoot = path.resolve(rootDir);
+  if (!existsSync(absRoot)) {
+    throw new Error(`Repository root does not exist: ${rootDir}`);
+  }
+  const realRoot = realpathSync(absRoot);
+
+  const resolvedA = resolveContainedEnvFile(absRoot, realRoot, fileA);
+  const resolvedB = resolveContainedEnvFile(absRoot, realRoot, fileB);
+
+  const keysA = new Set<string>(parseEnvFile(resolvedA.absPath).keys());
+  const keysB = new Set<string>(parseEnvFile(resolvedB.absPath).keys());
+
+  const onlyInA: string[] = [];
+  const onlyInB: string[] = [];
+  const inBoth: string[] = [];
+
+  for (const key of keysA) {
+    if (keysB.has(key)) {
+      inBoth.push(key);
+    } else {
+      onlyInA.push(key);
+    }
+  }
+  for (const key of keysB) {
+    if (!keysA.has(key)) {
+      onlyInB.push(key);
+    }
+  }
+
+  onlyInA.sort();
+  onlyInB.sort();
+  inBoth.sort();
+
+  return {
+    fileA: resolvedA.relPath,
+    fileB: resolvedB.relPath,
+    onlyInA,
+    onlyInB,
+    inBoth,
+  };
+}
+
+/**
+ * Format an EnvDiffResult into concise, zero-leak Markdown.
+ */
+export function formatEnvDiffMarkdown(diff: EnvDiffResult): string {
+  const lines: string[] = [
+    `## Env Key Diff (\`${diff.fileA}\` vs \`${diff.fileB}\`)`,
+    '',
+    `- **Only in \`${diff.fileA}\`:** ${diff.onlyInA.length}`,
+    `- **Only in \`${diff.fileB}\`:** ${diff.onlyInB.length}`,
+    `- **In both:** ${diff.inBoth.length}`,
+  ];
+
+  if (diff.onlyInA.length === 0 && diff.onlyInB.length === 0) {
+    lines.push('', 'Both files declare the exact same set of keys (values never inspected or displayed).');
+    return lines.join('\n');
+  }
+
+  if (diff.onlyInA.length > 0) {
+    lines.push('', `### Only in \`${diff.fileA}\``);
+    for (const key of diff.onlyInA) {
+      lines.push(`- \`${key}\``);
+    }
+  }
+
+  if (diff.onlyInB.length > 0) {
+    lines.push('', `### Only in \`${diff.fileB}\``);
+    for (const key of diff.onlyInB) {
+      lines.push(`- \`${key}\``);
+    }
   }
 
   return lines.join('\n');

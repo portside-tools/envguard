@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { checkEnv, formatAuditMarkdown } from './audit.js';
-import { parseCheckArgs, parseSwitchArgs, parseSyncArgs } from './cli.js';
+import { checkEnv, diffEnvFiles, formatAuditMarkdown, formatEnvDiffMarkdown } from './audit.js';
+import { parseCheckArgs, parseDiffArgs, parseSwitchArgs, parseSyncArgs } from './cli.js';
 import {
   formatProfilesMarkdown,
   formatSwitchMarkdown,
@@ -21,7 +21,9 @@ Usage:
   envguard sync [--dir <path>] [--dry-run] [--json]
                           Append missing code-referenced keys to .env.example
   envguard switch [<profile>] [--dir <path>] [--list] [--force] [--json]
-                          List or atomically switch local .env.<profile> files`;
+                          List or atomically switch local .env.<profile> files
+  envguard diff <fileA> <fileB> [--dir <path>] [--json]
+                          Zero-leak key-only diff between two env files`;
 
 async function main(): Promise<void> {
   const [, , command, ...args] = process.argv;
@@ -81,6 +83,17 @@ async function main(): Promise<void> {
       force: parsed.force,
     });
     console.log(parsed.json ? JSON.stringify(result, null, 2) : formatSwitchMarkdown(result));
+    return;
+  }
+
+  if (command === 'diff') {
+    if (args.includes('--help') || args.includes('-h')) {
+      console.log(USAGE);
+      return;
+    }
+    const parsed = parseDiffArgs(args);
+    const diff = diffEnvFiles(parsed.rootDir ?? defaultRoot, parsed.fileA, parsed.fileB);
+    console.log(parsed.json ? JSON.stringify(diff, null, 2) : formatEnvDiffMarkdown(diff));
     return;
   }
 

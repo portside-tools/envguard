@@ -2,7 +2,8 @@ export type EnvIssueCategory =
   | 'undocumented'
   | 'missing-local'
   | 'placeholder'
-  | 'client-secret-leak';
+  | 'client-secret-leak'
+  | 'unused';
 
 export type EnvIssueSeverity = 'error' | 'warning';
 
@@ -89,6 +90,14 @@ export interface SwitchProfileOptions {
   rootDir: string;
   profile: string;
   force?: boolean;
+}
+
+export interface EnvDiffResult {
+  fileA: string;
+  fileB: string;
+  onlyInA: string[];
+  onlyInB: string[];
+  inBoth: string[];
 }
 
 export interface SwitchProfileResult {
