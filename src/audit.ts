@@ -46,7 +46,12 @@ const SKIPPED_DIRS = new Set<string>([
   '.cache',
   'ios',
   'android',
+  'test',
+  'tests',
+  '__tests__',
 ]);
+
+const TEST_FILE_RE = /\.(test|spec)\.[a-z]+$/i;
 
 const MAX_FILE_SIZE_BYTES = 1024 * 1024; // 1 MiB
 
@@ -100,6 +105,9 @@ function collectSourceFiles(
       }
       collectSourceFiles(path.join(currentDir, entry.name), out, visitedDirs);
     } else if (entry.isFile()) {
+      if (TEST_FILE_RE.test(entry.name)) {
+        continue;
+      }
       const ext = path.extname(entry.name).toLowerCase();
       if (SCANNABLE_EXTENSIONS.has(ext)) {
         const fullPath = path.join(currentDir, entry.name);
