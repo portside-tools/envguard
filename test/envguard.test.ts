@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkEnv, formatAuditMarkdown } from '../src/audit.js';
 import { parseCheckArgs, parseSwitchArgs, parseSyncArgs } from '../src/cli.js';
+import { isClientSecretLeakKey, isPlaceholderValue, parseEnvContent } from '../src/parser.js';
 import {
   formatSwitchMarkdown,
   isEnvGitignored,
@@ -245,7 +246,7 @@ describe('syncEnvExample', () => {
 describe('listProfiles & switchProfile', () => {
   it('lists valid profiles and excludes example/local/sample/template', () => {
     const repo = createTempRepo();
-    writeFileSync(path.join(repo, '.gitignore'), '.env.*\n!.env.example\n', 'utf8');
+    writeFileSync(path.join(repo, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
     writeFileSync(path.join(repo, '.env.example'), 'A=1\n', 'utf8');
     writeFileSync(path.join(repo, '.env.local'), 'A=1\n', 'utf8');
     writeFileSync(path.join(repo, '.env.sample'), 'A=1\n', 'utf8');
@@ -329,5 +330,67 @@ describe('CLI arg parsers', () => {
       force: false,
       json: false,
     });
+  });
+});
+
+describe('Hardening regressions', () => {
+  it('does not treat .env.*.local in .gitignore as protecting .env.<profile> or .env', () => {
+    const repo = createTempRepo();
+    writeFileSync(path.join(repo, '.gitignore'), '.env.*.local\n', 'utf8');
+    writeFileSync(path.join(repo, '.env.dev'), 'API_KEY=real_val\n', 'utf8');
+
+    expect(isEnvGitignored(repo, 'dev')).toBe(false);
+    expect(() => switchProfile({ rootDir: repo, profile: 'dev' })).toThrow(/\.gitignore/);
+  });
+
+  it('detects NEXT_PUBLIC_STRIPE_API_KEY leak while allowlisting NEXT_PUBLIC_SUPABASE_ANON_KEY', () => {
+    expect(isClientSecretLeakKey('NEXT_PUBLIC_STRIPE_API_KEY')).toBe(true);
+    expect(isClientSecretLeakKey('REACT_APP_WEBHOOK_URL')).toBe(true);
+    expect(isClientSecretLeakKey('NEXT_PUBLIC_SUPABASE_ANON_KEY')).toBe(false);
+    expect(isClientSecretLeakKey('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY')).toBe(false);
+    expect(isClientSecretLeakKey('VITE_RSA_PUBLIC_KEY')).toBe(false);
+  });
+
+  it('does not false-positive on random tokens containing xxx while flagging real placeholders', () => {
+    expect(isPlaceholderValue('eyJhbGciOiJxxx1234567890abcdef')).toBe(false);
+    expect(isPlaceholderValue('sk_live_abcxxxdef987')).toBe(false);
+    expect(isPlaceholderValue('xxx')).toBe(true);
+    expect(isPlaceholderValue('XXXX')).toBe(true);
+    expect(isPlaceholderValue('your_api_key')).toBe(true);
+    expect(isPlaceholderValue('replace_me')).toBe(true);
+    expect(isPlaceholderValue('change_me')).toBe(true);
+    expect(isPlaceholderValue('dummy')).toBe(true);
+
+    const parsed = parseEnvContent('FOO="real # value" # inline comment\nBAR="your_key" # note\n');
+    expect(parsed.get('FOO')?.status).toBe('present');
+    expect(parsed.get('BAR')?.status).toBe('placeholder');
+  });
+
+  it('rejects invalid profile names like . and ../evil', () => {
+    const repo = createTempRepo();
+    writeFileSync(path.join(repo, '.gitignore'), '.env*\n', 'utf8');
+
+    expect(() => switchProfile({ rootDir: repo, profile: '.' })).toThrow(/Invalid profile name/);
+    expect(() => switchProfile({ rootDir: repo, profile: '..' })).toThrow(/Invalid profile name/);
+    expect(() => switchProfile({ rootDir: repo, profile: '../evil' })).toThrow(/Invalid profile name/);
+    expect(() => switchProfile({ rootDir: repo, profile: '.hidden' })).toThrow(/Invalid profile name/);
+  });
+
+  it('supports optional chaining, destructuring, and skips commented lines', () => {
+    const repo = createTempRepo();
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(
+      path.join(repo, 'src', 'env.ts'),
+      [
+        '// const ignored = process.env.COMMENTED_OUT_KEY;',
+        'const a = process.env?.OPTIONAL_CHAIN_KEY;',
+        'const { DESTRUCTURED_A, DESTRUCTURED_B = "x" } = process.env;',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(path.join(repo, '.env.example'), '', 'utf8');
+
+    const report = checkEnv({ rootDir: repo });
+    expect(report.codeKeys).toEqual(['DESTRUCTURED_A', 'DESTRUCTURED_B', 'OPTIONAL_CHAIN_KEY']);
   });
 });

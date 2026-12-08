@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   isClientSecretLeakKey,
@@ -32,17 +32,35 @@ const SKIPPED_DIRS = new Set<string>([
   '.git',
   'build',
   'coverage',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.turbo',
+  '.expo',
+  '.svelte-kit',
+  '.nuxt',
+  'out',
+  'target',
+  'vendor',
+  '.cache',
+  'ios',
+  'android',
 ]);
 
+const MAX_FILE_SIZE_BYTES = 1024 * 1024; // 1 MiB
+
 const ENV_REFERENCE_PATTERNS: RegExp[] = [
-  /\bprocess\.env\.([A-Z_][A-Z0-9_]*)\b/g,
-  /\bprocess\.env\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
-  /\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g,
-  /\bimport\.meta\.env\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
+  /\bprocess\.env\??\.([A-Z_][A-Z0-9_]*)\b/g,
+  /\bprocess\.env\??\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
+  /\bimport\.meta\.env\??\.([A-Z_][A-Z0-9_]*)\b/g,
+  /\bimport\.meta\.env\??\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
   /\bos\.environ\.get\(\s*['"]([A-Z_][A-Z0-9_]*)['"]/g,
   /\bos\.environ\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
   /\bos\.getenv\(\s*['"]([A-Z_][A-Z0-9_]*)['"]/g,
 ];
+
+const ENV_DESTRUCTURE_PATTERN =
+  /\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:process\.env|import\.meta\.env)\b/g;
 
 function toPosixPath(p: string): string {
   return p.split(path.sep).join('/');
@@ -51,18 +69,46 @@ function toPosixPath(p: string): string {
 /**
  * Recursively collect scannable source files in a repository.
  */
-function collectSourceFiles(rootDir: string, currentDir: string, out: string[]): void {
-  const entries = readdirSync(currentDir, { withFileTypes: true });
+function collectSourceFiles(
+  currentDir: string,
+  out: string[],
+  visitedDirs: Set<string>,
+): void {
+  let realDir: string;
+  try {
+    realDir = realpathSync(currentDir);
+  } catch {
+    return;
+  }
+  if (visitedDirs.has(realDir)) {
+    return;
+  }
+  visitedDirs.add(realDir);
+
+  let entries;
+  try {
+    entries = readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
   for (const entry of entries) {
     if (entry.isDirectory()) {
       if (SKIPPED_DIRS.has(entry.name)) {
         continue;
       }
-      collectSourceFiles(rootDir, path.join(currentDir, entry.name), out);
+      collectSourceFiles(path.join(currentDir, entry.name), out, visitedDirs);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (SCANNABLE_EXTENSIONS.has(ext)) {
-        out.push(path.join(currentDir, entry.name));
+        const fullPath = path.join(currentDir, entry.name);
+        try {
+          if (statSync(fullPath).size <= MAX_FILE_SIZE_BYTES) {
+            out.push(fullPath);
+          }
+        } catch {
+          // Ignore unreadable files
+        }
       }
     }
   }
@@ -76,7 +122,7 @@ export function scanCodeEnvReferences(rootDir: string): {
   references: CodeEnvReference[];
 } {
   const files: string[] = [];
-  collectSourceFiles(rootDir, rootDir, files);
+  collectSourceFiles(rootDir, files, new Set<string>());
   files.sort();
 
   const references: CodeEnvReference[] = [];
@@ -94,6 +140,17 @@ export function scanCodeEnvReferences(rootDir: string): {
 
     for (let i = 0; i < lines.length; i++) {
       const lineText = lines[i];
+      const trimmedLine = lineText.trim();
+      if (
+        !trimmedLine ||
+        trimmedLine.startsWith('//') ||
+        trimmedLine.startsWith('#') ||
+        trimmedLine.startsWith('*') ||
+        trimmedLine.startsWith('/*')
+      ) {
+        continue;
+      }
+
       const seenOnLine = new Set<string>();
 
       for (const pattern of ENV_REFERENCE_PATTERNS) {
@@ -101,6 +158,24 @@ export function scanCodeEnvReferences(rootDir: string): {
         let match: RegExpExecArray | null;
         while ((match = pattern.exec(lineText)) !== null) {
           const key = match[1];
+          if (key && !seenOnLine.has(key)) {
+            seenOnLine.add(key);
+            references.push({
+              key,
+              file: relPath,
+              line: i + 1,
+            });
+          }
+        }
+      }
+
+      ENV_DESTRUCTURE_PATTERN.lastIndex = 0;
+      let destructMatch: RegExpExecArray | null;
+      while ((destructMatch = ENV_DESTRUCTURE_PATTERN.exec(lineText)) !== null) {
+        const fields = destructMatch[1].split(',');
+        for (const field of fields) {
+          const idMatch = field.match(/^\s*([A-Z_][A-Z0-9_]*)\b/);
+          const key = idMatch?.[1];
           if (key && !seenOnLine.has(key)) {
             seenOnLine.add(key);
             references.push({

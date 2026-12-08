@@ -3,16 +3,32 @@ import path from 'node:path';
 import type { EnvKeyEntry, EnvValueStatus } from './types.js';
 
 const PLACEHOLDER_PATTERNS: RegExp[] = [
-  /your-/i,
+  /your[-_]/i,
   /placeholder/i,
-  /changeme/i,
-  /xxx/i,
-  /replace-me/i,
+  /change[-_]?me/i,
+  /^x{3,}$/i,
+  /\bxxx+\b/i,
+  /replace[-_]me/i,
+  /\bdummy\b/i,
   /\btodo\b/i,
   /<[^>\s]+>/,
 ];
 
-const CLIENT_PUBLIC_PREFIXES = ['NEXT_PUBLIC_', 'EXPO_PUBLIC_', 'VITE_'] as const;
+const CLIENT_PUBLIC_PREFIXES = [
+  'NEXT_PUBLIC_',
+  'EXPO_PUBLIC_',
+  'VITE_',
+  'REACT_APP_',
+  'NUXT_PUBLIC_',
+  'PUBLIC_',
+  'GATSBY_',
+] as const;
+
+const CLIENT_SAFE_PUBLIC_SUFFIXES = [
+  'ANON_KEY',
+  'PUBLISHABLE_KEY',
+  'PUBLIC_KEY',
+] as const;
 
 const CLIENT_SECRET_INDICATORS = [
   'SECRET',
@@ -21,6 +37,15 @@ const CLIENT_SECRET_INDICATORS = [
   'PASSWORD',
   'DATABASE_URL',
   'ADMIN_KEY',
+  'API_KEY',
+  'TOKEN',
+  'WEBHOOK',
+  'JWT',
+  'SIGNING_KEY',
+  'CREDENTIALS',
+  'CONNECTION_STRING',
+  'ACCESS_KEY',
+  'ENCRYPTION_KEY',
 ] as const;
 
 export const STANDARD_RUNTIME_KEYS = new Set<string>([
@@ -45,11 +70,20 @@ function normalizeRawValue(raw: string): string {
     return '';
   }
 
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
-  ) {
-    return trimmed.slice(1, -1).trim();
+  // Handle double-quoted values (preserving '#' inside quotes, stripping trailing inline comments)
+  if (trimmed.startsWith('"')) {
+    const doubleQuoted = trimmed.match(/^"((?:[^"\\]|\\.)*)"(?:\s+#.*)?$/);
+    if (doubleQuoted) {
+      return doubleQuoted[1].trim();
+    }
+  }
+
+  // Handle single-quoted values (preserving '#' inside quotes, stripping trailing inline comments)
+  if (trimmed.startsWith("'")) {
+    const singleQuoted = trimmed.match(/^'([^']*)'(?:\s+#.*)?$/);
+    if (singleQuoted) {
+      return singleQuoted[1].trim();
+    }
   }
 
   // Strip unquoted inline comment preceded by whitespace
@@ -73,6 +107,9 @@ export function isClientSecretLeakKey(key: string): boolean {
   const hasPublicPrefix = CLIENT_PUBLIC_PREFIXES.some((prefix) => key.startsWith(prefix));
   if (!hasPublicPrefix) return false;
   const upper = key.toUpperCase();
+  if (CLIENT_SAFE_PUBLIC_SUFFIXES.some((suffix) => upper.endsWith(suffix))) {
+    return false;
+  }
   return CLIENT_SECRET_INDICATORS.some((indicator) => upper.includes(indicator));
 }
 

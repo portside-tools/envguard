@@ -1,7 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   existsSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -22,6 +25,8 @@ const EXCLUDED_PROFILE_NAMES = new Set<string>([
   'template',
 ]);
 
+const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 const ACTIVE_PROFILE_FILE = '.envguard.active';
 
 /**
@@ -31,11 +36,67 @@ export function resolveProfileTargetFile(rootDir: string): '.env.local' | '.env'
   return isNextJsProject(rootDir) ? '.env.local' : '.env';
 }
 
+function isInsideGitRepo(absRoot: string): boolean {
+  try {
+    execFileSync('git', ['rev-parse', '--is-inside-work-tree'], {
+      cwd: absRoot,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPathGitIgnoredStatic(lines: string[], filename: string): boolean {
+  let ignored = false;
+
+  for (const rawRule of lines) {
+    const isNegated = rawRule.startsWith('!');
+    const rule = (isNegated ? rawRule.slice(1) : rawRule).replace(/^\/+/, '');
+
+    const matchesExact = rule === filename;
+    const matchesEnvStar = rule === '.env*' || rule === '*.env*';
+    const matchesEnvDotStar = rule === '.env.*' && filename.startsWith('.env.');
+    const matchesEnvDotLocal =
+      rule === '.env.*.local' &&
+      filename.startsWith('.env.') &&
+      filename.endsWith('.local') &&
+      filename !== '.env.local';
+
+    if (matchesExact || matchesEnvStar || matchesEnvDotStar || matchesEnvDotLocal) {
+      ignored = !isNegated;
+    }
+  }
+
+  return ignored;
+}
+
 /**
- * Verify that `.gitignore` protects `.env*` / `.env.<profile>` from being committed.
+ * Verify that `.gitignore` protects both the source profile file (`.env.<profile>`)
+ * and the target active local env file (`.env` / `.env.local`) from being committed.
  */
 export function isEnvGitignored(rootDir: string, profile?: string): boolean {
-  const gitignorePath = path.join(rootDir, '.gitignore');
+  const absRoot = path.resolve(rootDir);
+  const targetFile = resolveProfileTargetFile(absRoot);
+  const sourceFile = profile ? `.env.${profile}` : '.env.envguard-probe';
+  const filesToCheck = Array.from(new Set([sourceFile, targetFile]));
+
+  if (isInsideGitRepo(absRoot)) {
+    for (const file of filesToCheck) {
+      try {
+        execFileSync('git', ['check-ignore', '-q', '--', file], {
+          cwd: absRoot,
+          stdio: 'ignore',
+        });
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const gitignorePath = path.join(absRoot, '.gitignore');
   if (!existsSync(gitignorePath)) {
     return false;
   }
@@ -45,28 +106,7 @@ export function isEnvGitignored(rootDir: string, profile?: string): boolean {
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 
-  const targetFile = profile ? `.env.${profile}` : null;
-  let ignored = false;
-
-  for (const rawRule of lines) {
-    const isNegated = rawRule.startsWith('!');
-    const rule = (isNegated ? rawRule.slice(1) : rawRule).replace(/^\/+/, '');
-
-    const matchesGeneral =
-      rule === '.env*' ||
-      rule === '.env.*' ||
-      rule === '*.env*' ||
-      rule === '.env.*.local';
-    const matchesSpecific = targetFile !== null && rule === targetFile;
-
-    if (!isNegated && (matchesGeneral || matchesSpecific)) {
-      ignored = true;
-    } else if (isNegated && targetFile !== null && (rule === targetFile || rule === '.env.*' || rule === '.env*')) {
-      ignored = false;
-    }
-  }
-
-  return ignored;
+  return filesToCheck.every((file) => isPathGitIgnoredStatic(lines, file));
 }
 
 /**
@@ -116,7 +156,7 @@ export function switchProfile(options: SwitchProfileOptions): SwitchProfileResul
   const profile = options.profile.trim();
   const force = Boolean(options.force);
 
-  if (!profile || /[\\/]/.test(profile) || profile.includes('..')) {
+  if (!profile || !PROFILE_NAME_PATTERN.test(profile) || profile.includes('..')) {
     throw new Error(`Invalid profile name: "${options.profile}"`);
   }
   if (EXCLUDED_PROFILE_NAMES.has(profile.toLowerCase())) {
@@ -133,25 +173,33 @@ export function switchProfile(options: SwitchProfileOptions): SwitchProfileResul
     throw new Error(`Profile file not found: ${sourceRel}.${hint}`);
   }
 
+  const realRoot = realpathSync(absRoot);
+  const realSource = realpathSync(sourcePath);
+  const relSource = path.relative(realRoot, realSource);
+  if (relSource.startsWith('..') || path.isAbsolute(relSource)) {
+    throw new Error(`Profile path escapes repository root: ${sourceRel}`);
+  }
+
   const targetFile = resolveProfileTargetFile(absRoot);
   const gitignoreProtected = isEnvGitignored(absRoot, profile);
 
   if (!gitignoreProtected && !force) {
     throw new Error(
-      `Refusing to switch to "${profile}": .gitignore does not protect "${sourceRel}" / ".env.*". Add ".env.*" to .gitignore or pass force: true.`,
+      `Refusing to switch to "${profile}": .gitignore does not protect "${sourceRel}" and "${targetFile}". Add ".env*" to .gitignore or pass force: true.`,
     );
   }
 
   const keyCount = parseEnvFile(sourcePath).size;
   const content = readFileSync(sourcePath, 'utf8');
   const targetPath = path.join(absRoot, targetFile);
+  const suffix = randomBytes(6).toString('hex');
   const tmpPath = path.join(
     absRoot,
-    `${targetFile}.envguard.tmp.${process.pid}.${Date.now()}`,
+    `${targetFile}.envguard.tmp.${process.pid}.${suffix}`,
   );
 
   try {
-    writeFileSync(tmpPath, content, 'utf8');
+    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
     renameSync(tmpPath, targetPath);
   } catch (err) {
     if (existsSync(tmpPath)) {
@@ -164,7 +212,10 @@ export function switchProfile(options: SwitchProfileOptions): SwitchProfileResul
     throw err;
   }
 
-  writeFileSync(path.join(absRoot, ACTIVE_PROFILE_FILE), `${profile}\n`, 'utf8');
+  writeFileSync(path.join(absRoot, ACTIVE_PROFILE_FILE), `${profile}\n`, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
 
   return {
     ok: true,

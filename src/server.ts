@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { checkEnv, formatAuditMarkdown } from './audit.js';
@@ -9,6 +9,19 @@ import {
   switchProfile,
 } from './profiles.js';
 import { formatSyncMarkdown, syncEnvExample } from './sync.js';
+
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as { version?: string };
+    return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+const PKG_VERSION = readPackageVersion();
 
 function assertRootExists(rootDir: string): void {
   if (!existsSync(rootDir)) {
@@ -30,7 +43,7 @@ function errorResult(err: unknown) {
 export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
   const server = new McpServer({
     name: 'envguard',
-    version: '0.1.0',
+    version: PKG_VERSION,
   });
 
   server.registerTool(
