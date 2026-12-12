@@ -1,6 +1,6 @@
 {
   "name": "@saksia/envguard",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Zero-leak .env drift guard, .env.example syncer, and local profile switcher CLI, MCP server, and Skill.",
   "license": "MIT",
   "repository": {

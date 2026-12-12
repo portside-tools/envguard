@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-12
+
+### Features
+
+- implement v0.3.1 issues (#4-#8) (#10)
+- compact MCP responses and fix README tool/category counts (#3)
+
+### Bug Fixes
+
+- apply 0.3.x fixes, backfill changelog, and use CHANGELOG.md in release workflow
+
 ## [0.3.0] - 2026-12-08
 
 ### Features
@@ -45,3 +56,5 @@ All notable changes to this project will be documented in this file.
   - Discovers `.env.<profile>` files, verifies `.gitignore` protection (unless `--force` / `force: true`), copies atomically to `.env.local` or `.env`, and records the active profile in `.envguard.active`.
 - **CLI, Stdio MCP Server & Agent Skill**:
   - Added `envguard check`, `envguard sync`, `envguard switch`, and `envguard mcp` CLI commands (`src/cli.ts`, `src/index.ts`), `check_env`, `sync_env_example`, and `switch_profile` MCP tools (`src/server.ts`), `skills/envguard/SKILL.md`, and the Vitest suite (`test/envguard.test.ts`).
+
+[0.3.1]: https://github.com/portside-tools/envguard/compare/v0.3.0...v0.3.1
