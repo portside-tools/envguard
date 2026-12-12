@@ -1,14 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { checkEnv, diffEnvFiles, formatAuditMarkdown, formatEnvDiffMarkdown } from './audit.js';
-import {
-  formatProfilesMarkdown,
-  formatSwitchMarkdown,
-  listProfiles,
-  switchProfile,
-} from './profiles.js';
-import { formatSyncMarkdown, syncEnvExample } from './sync.js';
+import { checkEnv, diffEnvFiles } from './audit.js';
+import { listProfiles, switchProfile } from './profiles.js';
+import { syncEnvExample } from './sync.js';
 
 export function readPackageVersion(): string {
   try {
@@ -68,12 +63,12 @@ export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
         const report = checkEnv({ rootDir: root, strict });
-        const markdown = formatAuditMarkdown(report);
+        const { codeKeys: _codeKeys, ...compactReport } = report;
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...report, markdown }, null, 2),
+              text: JSON.stringify(compactReport),
             },
           ],
         };
@@ -105,12 +100,11 @@ export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
         const result = syncEnvExample({ rootDir: root, dryRun });
-        const markdown = formatSyncMarkdown(result);
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...result, markdown }, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
@@ -148,24 +142,22 @@ export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
 
         if (!profile) {
           const listing = listProfiles(root);
-          const markdown = formatProfilesMarkdown(listing);
           return {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({ ...listing, markdown }, null, 2),
+                text: JSON.stringify(listing),
               },
             ],
           };
         }
 
         const result = switchProfile({ rootDir: root, profile, force });
-        const markdown = formatSwitchMarkdown(result);
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...result, markdown }, null, 2),
+              text: JSON.stringify(result),
             },
           ],
         };
@@ -193,12 +185,11 @@ export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
         const listing = listProfiles(root);
-        const markdown = formatProfilesMarkdown(listing);
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...listing, markdown }, null, 2),
+              text: JSON.stringify(listing),
             },
           ],
         };
@@ -231,13 +222,12 @@ export function createEnvguardServer(defaultRoot = process.cwd()): McpServer {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
-        const diff = diffEnvFiles(root, fileA, fileB);
-        const markdown = formatEnvDiffMarkdown(diff);
+        const { inBoth, ...diffRest } = diffEnvFiles(root, fileA, fileB);
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify({ ...diff, markdown }, null, 2),
+              text: JSON.stringify({ ...diffRest, inBothCount: inBoth.length }),
             },
           ],
         };

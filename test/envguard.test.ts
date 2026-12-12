@@ -2,6 +2,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { checkEnv, diffEnvFiles, formatAuditMarkdown, formatEnvDiffMarkdown } from '../src/audit.js';
 import { parseCheckArgs, parseDiffArgs, parseSwitchArgs, parseSyncArgs } from '../src/cli.js';
 import { isClientSecretLeakKey, isPlaceholderValue, parseEnvContent } from '../src/parser.js';
@@ -12,6 +14,7 @@ import {
   switchProfile,
 } from '../src/profiles.js';
 import { syncEnvExample } from '../src/sync.js';
+import { createEnvguardServer } from '../src/server.js';
 
 const tempDirs: string[] = [];
 
@@ -472,5 +475,65 @@ describe('Hardening regressions', () => {
 
     const report = checkEnv({ rootDir: repo });
     expect(report.codeKeys).toEqual(['DESTRUCTURED_A', 'DESTRUCTURED_B', 'OPTIONAL_CHAIN_KEY']);
+  });
+});
+
+describe('envguard MCP server compact responses', () => {
+  it('returns minified JSON without markdown, omits codeKeys in check_env, and uses inBothCount in diff_env', async () => {
+    const repo = createTempRepo();
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(path.join(repo, 'src', 'app.ts'), 'const k = process.env.MY_API_KEY;\n', 'utf8');
+    writeFileSync(path.join(repo, '.gitignore'), '.env*\n', 'utf8');
+    writeFileSync(path.join(repo, '.env.example'), 'SHARED_A=1\nSHARED_B=2\n', 'utf8');
+    writeFileSync(path.join(repo, '.env.dev'), 'SHARED_A=1\nSHARED_B=2\nDEV_ONLY=3\n', 'utf8');
+    writeFileSync(path.join(repo, '.env.prod'), 'SHARED_A=1\nSHARED_B=2\nPROD_ONLY=4\n', 'utf8');
+
+    const server = createEnvguardServer(repo);
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const callToolJson = async (name: string, args: Record<string, unknown>) => {
+        const res = await client.callTool({ name, arguments: args });
+        const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
+        expect(text).not.toContain('\n');
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        expect(parsed).not.toHaveProperty('markdown');
+        return parsed;
+      };
+
+      const check = await callToolJson('check_env', { rootDir: repo });
+      expect(check).not.toHaveProperty('codeKeys');
+      expect(check).toHaveProperty('rootDir');
+      expect(check).toHaveProperty('ok');
+      expect(check).toHaveProperty('exampleFile');
+      expect(check).toHaveProperty('summary');
+      expect(check).toHaveProperty('issues');
+
+      const sync = await callToolJson('sync_env_example', { rootDir: repo, dryRun: true });
+      expect(sync.ok).toBe(true);
+      expect(sync.addedKeys).toEqual(['MY_API_KEY']);
+
+      const listed = await callToolJson('list_profiles', { rootDir: repo });
+      expect(listed.gitignoreProtected).toBe(true);
+
+      const switched = await callToolJson('switch_profile', { rootDir: repo, profile: 'dev' });
+      expect(switched.ok).toBe(true);
+      expect(switched.profile).toBe('dev');
+
+      const diff = await callToolJson('diff_env', {
+        rootDir: repo,
+        fileA: '.env.dev',
+        fileB: '.env.prod',
+      });
+      expect(diff).not.toHaveProperty('inBoth');
+      expect(diff.inBothCount).toBe(2);
+      expect(diff.onlyInA).toEqual(['DEV_ONLY']);
+      expect(diff.onlyInB).toEqual(['PROD_ONLY']);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });

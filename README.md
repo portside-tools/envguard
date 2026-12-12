@@ -132,7 +132,7 @@ When adding or debugging environment variables:
 ## Architecture
 
 1. **Zero-Leak Env Parser** (`src/parser.ts`): Classifies `.env` entries into `present`, `empty`, or `placeholder` in memory and discards raw values before returning.
-2. **Static Scanner & Auditor** (`src/audit.ts`): Scans JS/TS/Python source files for env references and evaluates all 4 **Drift Issue** categories.
+2. **Static Scanner & Auditor** (`src/audit.ts`): Scans JS/TS/Python source files for env references and evaluates all 5 **Drift Issue** categories.
 3. **`.env.example` Syncer** (`src/sync.ts`): Appends missing code keys with `your-<lowercase-key>` placeholders while preserving existing comments and keys.
 4. **Profile Switcher** (`src/profiles.ts`): Lists `.env.<profile>` files, enforces `.gitignore` protection, performs atomic file swaps, and updates `.envguard.active`.
-5. **CLI, MCP Server & Skill** (`src/cli.ts`, `src/server.ts`, `src/index.ts`, `skills/envguard/SKILL.md`): Exposes `check_env`, `sync_env_example`, and `switch_profile` over stdio MCP and CLI subcommands.
+5. **CLI, MCP Server & Skill** (`src/cli.ts`, `src/server.ts`, `src/index.ts`, `skills/envguard/SKILL.md`): Exposes `check_env`, `sync_env_example`, `list_profiles`, `switch_profile`, and `diff_env` over stdio MCP and CLI subcommands.
