@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { checkEnv, diffEnvFiles } from './audit.js';
@@ -19,8 +20,18 @@ export function readPackageVersion(): string {
 const PKG_VERSION = readPackageVersion();
 
 export function assertRootExists(rootDir: string): void {
-  if (!existsSync(rootDir)) {
+  if (!existsSync(rootDir) || !statSync(rootDir).isDirectory()) {
     throw new Error(`Repository root does not exist: ${rootDir}`);
+  }
+  const hasGitOrPkg =
+    existsSync(path.join(rootDir, '.git')) || existsSync(path.join(rootDir, 'package.json'));
+  const hasEnvFile =
+    hasGitOrPkg ||
+    readdirSync(rootDir).some((entry) => entry === '.env' || entry.startsWith('.env.'));
+  if (!hasEnvFile) {
+    throw new Error(
+      `Directory "${rootDir}" does not appear to be a repository root (missing .git, package.json, or .env* files). Pass a specific repository rootDir instead of a multi-repo container directory.`,
+    );
   }
 }
 

@@ -60,13 +60,81 @@ const ENV_REFERENCE_PATTERNS: RegExp[] = [
   /\bprocess\.env\??\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
   /\bimport\.meta\.env\??\.([A-Z_][A-Z0-9_]*)\b/g,
   /\bimport\.meta\.env\??\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
+  /\bBun\.env\??\.([A-Z_][A-Z0-9_]*)\b/g,
+  /\bBun\.env\??\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
+  /\bDeno\.env\.get\(\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\)/g,
   /\bos\.environ\.get\(\s*['"]([A-Z_][A-Z0-9_]*)['"]/g,
   /\bos\.environ\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\]/g,
   /\bos\.getenv\(\s*['"]([A-Z_][A-Z0-9_]*)['"]/g,
 ];
 
 const ENV_DESTRUCTURE_PATTERN =
-  /\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:process\.env|import\.meta\.env)\b/g;
+  /\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*(?:process\.env|import\.meta\.env|Bun\.env)\b/g;
+
+const INLINE_IGNORE_PATTERN = /(?:\/\/|#)\s*envguard-ignore(?:\s*:\s*([^\r\n]+))?/i;
+
+export interface EnvguardConfig {
+  ignoreKeys: Set<string>;
+  ignoreUnused: Set<string>;
+}
+
+/**
+ * Load optional `.envguard.json` configuration from the repository root.
+ */
+export function loadEnvguardConfig(rootDir: string): EnvguardConfig {
+  const configPath = path.join(rootDir, '.envguard.json');
+  if (!existsSync(configPath)) {
+    return { ignoreKeys: new Set<string>(), ignoreUnused: new Set<string>() };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(configPath, 'utf8'));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid .envguard.json: ${msg}`);
+  }
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid .envguard.json: expected a JSON object.');
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const toKeySet = (val: unknown): Set<string> => {
+    if (!Array.isArray(val)) return new Set<string>();
+    return new Set(
+      val
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    );
+  };
+
+  return {
+    ignoreKeys: toKeySet(obj.ignoreKeys),
+    ignoreUnused: toKeySet(obj.ignoreUnused),
+  };
+}
+
+function parseInlineIgnoreDirective(rawLine: string): {
+  ignoreAllOnLine: boolean;
+  ignoredKeys: string[];
+} | null {
+  const match = rawLine.match(INLINE_IGNORE_PATTERN);
+  if (!match) return null;
+  if (!match[1]) {
+    return { ignoreAllOnLine: true, ignoredKeys: [] };
+  }
+  const keys = match[1]
+    .replace(/\s*\*\/\s*$/, '')
+    .split(/[,\s]+/)
+    .map((k) => k.trim())
+    .filter((k) => /^[A-Z_][A-Z0-9_]*$/.test(k));
+  if (keys.length === 0) {
+    return { ignoreAllOnLine: true, ignoredKeys: [] };
+  }
+  return { ignoreAllOnLine: false, ignoredKeys: keys };
+}
 
 function toPosixPath(p: string): string {
   return p.split(path.sep).join('/');
@@ -195,11 +263,21 @@ export function scanCodeEnvReferences(rootDir: string): {
   scannedFiles: number;
   references: CodeEnvReference[];
 } {
+  const { scannedFiles, references } = scanCodeEnvInternal(rootDir);
+  return { scannedFiles, references };
+}
+
+function scanCodeEnvInternal(rootDir: string): {
+  scannedFiles: number;
+  references: CodeEnvReference[];
+  inlineAllowlistedKeys: Set<string>;
+} {
   const files: string[] = [];
   collectSourceFiles(rootDir, files, new Set<string>());
   files.sort();
 
   const references: CodeEnvReference[] = [];
+  const inlineAllowlistedKeys = new Set<string>();
 
   for (const absPath of files) {
     let content: string;
@@ -211,14 +289,26 @@ export function scanCodeEnvReferences(rootDir: string): {
 
     const relPath = toPosixPath(path.relative(rootDir, absPath));
     const isPython = path.extname(absPath).toLowerCase() === '.py';
-    const strippedLines = stripCommentsFromLines(content.split(/\r?\n/), isPython);
+    const rawLines = content.split(/\r?\n/);
+    const strippedLines = stripCommentsFromLines(rawLines, isPython);
 
     for (let i = 0; i < strippedLines.length; i++) {
+      const directive = parseInlineIgnoreDirective(rawLines[i] ?? '');
+      if (directive) {
+        for (const k of directive.ignoredKeys) {
+          inlineAllowlistedKeys.add(k);
+        }
+        if (directive.ignoreAllOnLine) {
+          continue;
+        }
+      }
+
       const lineText = strippedLines[i];
       if (!lineText.trim()) {
         continue;
       }
 
+      const ignoredOnLine = new Set<string>(directive?.ignoredKeys ?? []);
       const seenOnLine = new Set<string>();
 
       for (const pattern of ENV_REFERENCE_PATTERNS) {
@@ -226,7 +316,7 @@ export function scanCodeEnvReferences(rootDir: string): {
         let match: RegExpExecArray | null;
         while ((match = pattern.exec(lineText)) !== null) {
           const key = match[1];
-          if (key && !seenOnLine.has(key)) {
+          if (key && !ignoredOnLine.has(key) && !seenOnLine.has(key)) {
             seenOnLine.add(key);
             references.push({
               key,
@@ -244,7 +334,7 @@ export function scanCodeEnvReferences(rootDir: string): {
         for (const field of fields) {
           const idMatch = field.match(/^\s*([A-Z_][A-Z0-9_]*)\b/);
           const key = idMatch?.[1];
-          if (key && !seenOnLine.has(key)) {
+          if (key && !ignoredOnLine.has(key) && !seenOnLine.has(key)) {
             seenOnLine.add(key);
             references.push({
               key,
@@ -257,7 +347,24 @@ export function scanCodeEnvReferences(rootDir: string): {
     }
   }
 
-  return { scannedFiles: files.length, references };
+  return { scannedFiles: files.length, references, inlineAllowlistedKeys };
+}
+
+function collectEnvExampleIgnoredKeys(examplePath: string): Set<string> {
+  const ignored = new Set<string>();
+  try {
+    const content = readFileSync(examplePath, 'utf8');
+    for (const line of content.split(/\r?\n/)) {
+      if (!/#\s*envguard-ignore\b/i.test(line)) continue;
+      const keyMatch = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+      if (keyMatch?.[1]) {
+        ignored.add(keyMatch[1]);
+      }
+    }
+  } catch {
+    // Ignore unreadable file
+  }
+  return ignored;
 }
 
 /**
@@ -266,13 +373,18 @@ export function scanCodeEnvReferences(rootDir: string): {
 export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
   const rootDir = path.resolve(options.rootDir);
   const strict = Boolean(options.strict);
+  const config = loadEnvguardConfig(rootDir);
 
-  const { scannedFiles, references } = scanCodeEnvReferences(rootDir);
+  const { scannedFiles, references, inlineAllowlistedKeys } = scanCodeEnvInternal(rootDir);
 
   const allCodeKeys = new Set<string>(references.map((ref) => ref.key));
   const firstCodeRef = new Map<string, CodeEnvReference>();
   for (const ref of references) {
-    if (!STANDARD_RUNTIME_KEYS.has(ref.key) && !firstCodeRef.has(ref.key)) {
+    if (
+      !STANDARD_RUNTIME_KEYS.has(ref.key) &&
+      !config.ignoreKeys.has(ref.key) &&
+      !firstCodeRef.has(ref.key)
+    ) {
       firstCodeRef.set(ref.key, ref);
     }
   }
@@ -282,6 +394,7 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
   const examplePath = path.join(rootDir, '.env.example');
   const hasExample = existsSync(examplePath);
   const exampleEntries = hasExample ? parseEnvFile(examplePath) : new Map();
+  const exampleIgnoredUnused = hasExample ? collectEnvExampleIgnoredKeys(examplePath) : new Set<string>();
 
   const localRel = resolveActiveLocalEnvFile(rootDir);
   const localEntries = localRel
@@ -310,6 +423,7 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
   // 2. missing-local: in .env.example but missing or empty in active local env file
   if (localRel) {
     for (const [key] of exampleEntries) {
+      if (config.ignoreKeys.has(key)) continue;
       const localEntry = localEntries.get(key);
       if (!localEntry) {
         issues.push({
@@ -333,6 +447,7 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
 
     // 3. placeholder: value in active local env file still looks like a placeholder
     for (const [key, entry] of localEntries) {
+      if (config.ignoreKeys.has(key)) continue;
       if (entry.status === 'placeholder') {
         issues.push({
           category: 'placeholder',
@@ -349,7 +464,7 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
   // 4. client-secret-leak: public client prefix combined with secret indicator
   const leakChecked = new Set<string>();
   const checkLeak = (key: string, file?: string, line?: number) => {
-    if (leakChecked.has(key)) return;
+    if (config.ignoreKeys.has(key) || leakChecked.has(key)) return;
     if (isClientSecretLeakKey(key)) {
       leakChecked.add(key);
       issues.push({
@@ -379,6 +494,14 @@ export function checkEnv(options: CheckEnvOptions): EnvAuditReport {
   // 5. unused: declared in .env.example but never referenced in scanned source files
   if (hasExample && scannedFiles > 0) {
     for (const [key, entry] of exampleEntries) {
+      if (
+        config.ignoreKeys.has(key) ||
+        config.ignoreUnused.has(key) ||
+        inlineAllowlistedKeys.has(key) ||
+        exampleIgnoredUnused.has(key)
+      ) {
+        continue;
+      }
       if (!allCodeKeys.has(key)) {
         issues.push({
           category: 'unused',
