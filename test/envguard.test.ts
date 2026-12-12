@@ -531,9 +531,85 @@ describe('envguard MCP server compact responses', () => {
       expect(diff.inBothCount).toBe(2);
       expect(diff.onlyInA).toEqual(['DEV_ONLY']);
       expect(diff.onlyInB).toEqual(['PROD_ONLY']);
+
+      // Reject multi-repo container directories lacking .git, package.json, or .env*
+      const containerDir = createTempRepo();
+      mkdirSync(path.join(containerDir, 'repo-a', '.git'), { recursive: true });
+      const errRes = await client.callTool({
+        name: 'check_env',
+        arguments: { rootDir: containerDir },
+      });
+      expect(errRes.isError).toBe(true);
     } finally {
       await client.close();
       await server.close();
     }
+  });
+});
+
+describe('Bun/Deno env scanning and allowlist suppressions', () => {
+  it('scans Bun.env and Deno.env.get references', () => {
+    const repo = createTempRepo();
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(
+      path.join(repo, 'src', 'runtime.ts'),
+      [
+        `const a = Bun.env.BUN_API_KEY;`,
+        `const b = Bun.env['BUN_SECRET_TOKEN'];`,
+        `const c = Deno.env.get('DENO_DB_URL');`,
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      path.join(repo, '.env.example'),
+      'BUN_API_KEY=\nBUN_SECRET_TOKEN=\nDENO_DB_URL=\n',
+      'utf8',
+    );
+
+    const report = checkEnv({ rootDir: repo });
+    expect(report.codeKeys).toEqual(['BUN_API_KEY', 'BUN_SECRET_TOKEN', 'DENO_DB_URL']);
+    expect(report.issues).toHaveLength(0);
+  });
+
+  it('supports .envguard.json ignoreKeys/ignoreUnused and inline envguard-ignore directives', () => {
+    const repo = createTempRepo();
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    writeFileSync(
+      path.join(repo, '.envguard.json'),
+      JSON.stringify({
+        ignoreKeys: ['IGNORED_GLOBAL_KEY'],
+        ignoreUnused: ['CONFIG_UNUSED_KEY'],
+      }),
+      'utf8',
+    );
+    writeFileSync(
+      path.join(repo, '.env.example'),
+      [
+        'USED_KEY=1',
+        'CONFIG_UNUSED_KEY=1',
+        'INLINE_DYNAMIC_A=1',
+        'EXAMPLE_IGNORED=1 # envguard-ignore',
+        'IGNORED_GLOBAL_KEY=1',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      path.join(repo, '.env'),
+      'USED_KEY=real\nCONFIG_UNUSED_KEY=real\nINLINE_DYNAMIC_A=real\nEXAMPLE_IGNORED=real\n',
+      'utf8',
+    );
+    writeFileSync(
+      path.join(repo, 'src', 'app.ts'),
+      [
+        `const u = process.env.USED_KEY;`,
+        `const temp = process.env.SUPPRESSED_STATIC_KEY; // envguard-ignore`,
+        `const dyn = (name: string) => process.env[name]; // envguard-ignore: INLINE_DYNAMIC_A`,
+        `const g = process.env.IGNORED_GLOBAL_KEY;`,
+      ].join('\n'),
+      'utf8',
+    );
+
+    const report = checkEnv({ rootDir: repo });
+    expect(report.issues).toHaveLength(0);
   });
 });

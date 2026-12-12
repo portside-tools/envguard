@@ -81,6 +81,19 @@ envguard diff <fileA> <fileB> [--dir <path>] [--json]
 envguard mcp
 ```
 
+### Monorepo Usage
+
+In monorepos (e.g. Turborepo / pnpm / Nx workspaces), target each app or package directory explicitly with `--dir` in CLI commands or `rootDir` in MCP tool calls instead of passing a multi-repo container directory:
+
+```bash
+# Audit and sync a specific workspace app
+envguard check --dir apps/web
+envguard sync --dir apps/web
+envguard switch dev --dir apps/web
+```
+
+When calling MCP tools (`check_env`, `sync_env_example`, `list_profiles`, `switch_profile`, `diff_env`), pass `"rootDir": "/absolute/path/to/monorepo/apps/web"` so `envguard` reads that app's `.env.example`, `.env*`, and source files.
+
 ---
 
 ## Setup
