@@ -8,7 +8,7 @@ import {
   listProfiles,
   switchProfile,
 } from './profiles.js';
-import { createEnvguardServer } from './server.js';
+import { assertRootExists, createEnvguardServer, readPackageVersion } from './server.js';
 import { formatSyncMarkdown, syncEnvExample } from './sync.js';
 
 const USAGE = `envguard - Zero-leak .env drift guard, .env.example syncer, and local profile switcher
@@ -23,7 +23,8 @@ Usage:
   envguard switch [<profile>] [--dir <path>] [--list] [--force] [--json]
                           List or atomically switch local .env.<profile> files
   envguard diff <fileA> <fileB> [--dir <path>] [--json]
-                          Zero-leak key-only diff between two env files`;
+                          Zero-leak key-only diff between two env files
+  envguard --version, -v  Print version`;
 
 async function main(): Promise<void> {
   const [, , command, ...args] = process.argv;
@@ -34,14 +35,21 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === '--version' || command === '-v') {
+    console.log(readPackageVersion());
+    return;
+  }
+
   if (command === 'check') {
     if (args.includes('--help') || args.includes('-h')) {
       console.log(USAGE);
       return;
     }
     const parsed = parseCheckArgs(args);
+    const rootDir = parsed.rootDir ?? defaultRoot;
+    assertRootExists(rootDir);
     const report = checkEnv({
-      rootDir: parsed.rootDir ?? defaultRoot,
+      rootDir,
       strict: parsed.strict,
     });
     console.log(parsed.json ? JSON.stringify(report, null, 2) : formatAuditMarkdown(report));
@@ -55,8 +63,10 @@ async function main(): Promise<void> {
       return;
     }
     const parsed = parseSyncArgs(args);
+    const rootDir = parsed.rootDir ?? defaultRoot;
+    assertRootExists(rootDir);
     const result = syncEnvExample({
-      rootDir: parsed.rootDir ?? defaultRoot,
+      rootDir,
       dryRun: parsed.dryRun,
     });
     console.log(parsed.json ? JSON.stringify(result, null, 2) : formatSyncMarkdown(result));
@@ -70,6 +80,7 @@ async function main(): Promise<void> {
     }
     const parsed = parseSwitchArgs(args);
     const rootDir = parsed.rootDir ?? defaultRoot;
+    assertRootExists(rootDir);
     if (parsed.list || !parsed.profile) {
       const listing = listProfiles(rootDir);
       console.log(
@@ -92,7 +103,9 @@ async function main(): Promise<void> {
       return;
     }
     const parsed = parseDiffArgs(args);
-    const diff = diffEnvFiles(parsed.rootDir ?? defaultRoot, parsed.fileA, parsed.fileB);
+    const rootDir = parsed.rootDir ?? defaultRoot;
+    assertRootExists(rootDir);
+    const diff = diffEnvFiles(rootDir, parsed.fileA, parsed.fileB);
     console.log(parsed.json ? JSON.stringify(diff, null, 2) : formatEnvDiffMarkdown(diff));
     return;
   }

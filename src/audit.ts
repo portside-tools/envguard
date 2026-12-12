@@ -124,6 +124,71 @@ function collectSourceFiles(
 }
 
 /**
+ * Strip `// ...` and `/* ... *\/` comments (or `# ...` for Python) while preserving quoted strings.
+ */
+function stripCommentsFromLines(lines: string[], isPython: boolean): string[] {
+  const result: string[] = [];
+  let inBlockComment = false;
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
+    let out = '';
+    let quote: "'" | '"' | '`' | null = null;
+
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+
+      if (inBlockComment) {
+        if (ch === '*' && line[i + 1] === '/') {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
+
+      if (quote !== null) {
+        out += ch;
+        if (ch === '\\' && i + 1 < line.length) {
+          out += line[i + 1];
+          i++;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+
+      if (isPython) {
+        if (ch === '#') {
+          break;
+        }
+        if (ch === "'" || ch === '"') {
+          quote = ch;
+        }
+        out += ch;
+        continue;
+      }
+
+      if (ch === '/' && line[i + 1] === '/') {
+        break;
+      }
+      if (ch === '/' && line[i + 1] === '*') {
+        inBlockComment = true;
+        i++;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') {
+        quote = ch;
+      }
+      out += ch;
+    }
+
+    result.push(out);
+  }
+
+  return result;
+}
+
+/**
  * Scan repository source files for static environment variable references.
  */
 export function scanCodeEnvReferences(rootDir: string): {
@@ -145,18 +210,12 @@ export function scanCodeEnvReferences(rootDir: string): {
     }
 
     const relPath = toPosixPath(path.relative(rootDir, absPath));
-    const lines = content.split(/\r?\n/);
+    const isPython = path.extname(absPath).toLowerCase() === '.py';
+    const strippedLines = stripCommentsFromLines(content.split(/\r?\n/), isPython);
 
-    for (let i = 0; i < lines.length; i++) {
-      const lineText = lines[i];
-      const trimmedLine = lineText.trim();
-      if (
-        !trimmedLine ||
-        trimmedLine.startsWith('//') ||
-        trimmedLine.startsWith('#') ||
-        trimmedLine.startsWith('*') ||
-        trimmedLine.startsWith('/*')
-      ) {
+    for (let i = 0; i < strippedLines.length; i++) {
+      const lineText = strippedLines[i];
+      if (!lineText.trim()) {
         continue;
       }
 

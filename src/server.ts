@@ -10,7 +10,7 @@ import {
 } from './profiles.js';
 import { formatSyncMarkdown, syncEnvExample } from './sync.js';
 
-function readPackageVersion(): string {
+export function readPackageVersion(): string {
   try {
     const pkg = JSON.parse(
       readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -23,7 +23,7 @@ function readPackageVersion(): string {
 
 const PKG_VERSION = readPackageVersion();
 
-function assertRootExists(rootDir: string): void {
+export function assertRootExists(rootDir: string): void {
   if (!existsSync(rootDir)) {
     throw new Error(`Repository root does not exist: ${rootDir}`);
   }

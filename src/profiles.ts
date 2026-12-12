@@ -73,14 +73,14 @@ function isPathGitIgnoredStatic(lines: string[], filename: string): boolean {
 }
 
 /**
- * Verify that `.gitignore` protects both the source profile file (`.env.<profile>`)
- * and the target active local env file (`.env` / `.env.local`) from being committed.
+ * Verify that `.gitignore` protects the source profile file (`.env.<profile>`),
+ * the target active local env file (`.env` / `.env.local`), and `.envguard.active` from being committed.
  */
 export function isEnvGitignored(rootDir: string, profile?: string): boolean {
   const absRoot = path.resolve(rootDir);
   const targetFile = resolveProfileTargetFile(absRoot);
   const sourceFile = profile ? `.env.${profile}` : '.env.envguard-probe';
-  const filesToCheck = Array.from(new Set([sourceFile, targetFile]));
+  const filesToCheck = Array.from(new Set([sourceFile, targetFile, ACTIVE_PROFILE_FILE]));
 
   if (isInsideGitRepo(absRoot)) {
     for (const file of filesToCheck) {
@@ -147,6 +147,24 @@ export function listProfiles(rootDir: string): ListProfilesResult {
   };
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  const suffix = randomBytes(6).toString('hex');
+  const tmpPath = `${targetPath}.envguard.tmp.${process.pid}.${suffix}`;
+  try {
+    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmpPath, targetPath);
+  } catch (err) {
+    if (existsSync(tmpPath)) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+    throw err;
+  }
+}
+
 /**
  * Atomically copy `.env.<profile>` to the active local env file (`.env.local` for Next.js, else `.env`)
  * and record the active profile name in `.envguard.active`.
@@ -185,37 +203,15 @@ export function switchProfile(options: SwitchProfileOptions): SwitchProfileResul
 
   if (!gitignoreProtected && !force) {
     throw new Error(
-      `Refusing to switch to "${profile}": .gitignore does not protect "${sourceRel}" and "${targetFile}". Add ".env*" to .gitignore or pass force: true.`,
+      `Refusing to switch to "${profile}": .gitignore does not protect "${sourceRel}", "${targetFile}", and "${ACTIVE_PROFILE_FILE}". Add ".env*" (or ".envguard.active") to .gitignore or pass force: true.`,
     );
   }
 
   const keyCount = parseEnvFile(sourcePath).size;
   const content = readFileSync(sourcePath, 'utf8');
   const targetPath = path.join(absRoot, targetFile);
-  const suffix = randomBytes(6).toString('hex');
-  const tmpPath = path.join(
-    absRoot,
-    `${targetFile}.envguard.tmp.${process.pid}.${suffix}`,
-  );
-
-  try {
-    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmpPath, targetPath);
-  } catch (err) {
-    if (existsSync(tmpPath)) {
-      try {
-        unlinkSync(tmpPath);
-      } catch {
-        // Best-effort cleanup
-      }
-    }
-    throw err;
-  }
-
-  writeFileSync(path.join(absRoot, ACTIVE_PROFILE_FILE), `${profile}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  writeFileAtomic(targetPath, content);
+  writeFileAtomic(path.join(absRoot, ACTIVE_PROFILE_FILE), `${profile}\n`);
 
   return {
     ok: true,
@@ -238,7 +234,7 @@ export function formatProfilesMarkdown(result: ListProfilesResult): string {
     '',
     `- **Target file:** \`${result.targetFile}\``,
     `- **Active profile:** ${result.activeProfile ? `\`${result.activeProfile}\`` : '_none_'}`,
-    `- **.gitignore protected:** ${result.gitignoreProtected ? 'yes' : '**NO** (add `.env.*` to `.gitignore`)'}`,
+    `- **.gitignore protected:** ${result.gitignoreProtected ? 'yes' : '**NO** (add `.env*` or `.env`, `.env.*`, and `.envguard.active` to `.gitignore`)'}`,
   ];
 
   if (result.profiles.length === 0) {
